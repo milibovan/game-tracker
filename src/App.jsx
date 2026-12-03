@@ -103,6 +103,8 @@ function Tracker() {
   const [lastChange, setLastChange] = useState(null) // posljednja izmjena izabranog rezultata
   const [notice, setNotice] = useState(null) // { text, undo } poslije brisanja
   const [confirm, setConfirm] = useState(null) // { run } čeka potvrdu za dan koji nije današnji
+  const [statsPick, setStatsPick] = useState('') // igrač izabran za popupe sa statistikom
+  const [popup, setPopup] = useState(null) // 'day' | 'week'
   const dayRef = useRef(day)
   dayRef.current = day
 
@@ -238,6 +240,8 @@ function Tracker() {
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players])
   const playerName = (id) => playerMap.get(id)?.name || '?'
   const gameById = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
+  // Popupi sa statistikom: izabrani igrač, inače prijavljeni, inače prvi na listi.
+  const statsPlayer = playerMap.get(statsPick) || playerMap.get(session?.id) || players[0] || null
 
   const playedGames = games.filter((g) => scores.some((s) => s.game_id === g.id))
   const activeView = view === 'all' || gameById.has(view) ? view : 'all'
@@ -416,6 +420,41 @@ function Tracker() {
           selected={selected}
           onSelect={setSelected}
           onPlayer={openProfile}
+        />
+      )}
+
+      {statsPlayer && allScores && (
+        <section className="row stats">
+          <span className="muted">Statistika igrača</span>
+          <select
+            aria-label="Igrač"
+            value={statsPlayer.id}
+            onChange={(e) => setStatsPick(e.target.value)}
+          >
+            {players.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => setPopup('day')}>Danas i juče</button>
+          <button onClick={() => setPopup('week')}>Zadnjih 7 dana</button>
+        </section>
+      )}
+      {statsPlayer && popup === 'day' && (
+        <DayCompare
+          player={statsPlayer}
+          games={games}
+          allScores={allScores}
+          onClose={() => setPopup(null)}
+        />
+      )}
+      {statsPlayer && popup === 'week' && (
+        <WeekAverage
+          player={statsPlayer}
+          games={games}
+          allScores={allScores}
+          onClose={() => setPopup(null)}
         />
       )}
 
@@ -686,11 +725,15 @@ function DayCompare({ player, games, allScores, onClose }) {
 }
 
 // Popup: prosjek igrača po igricama u zadnjih 7 dana (računajući današnji).
-function WeekAverage({ player, games, allScores, profile, onClose }) {
+function WeekAverage({ player, games, allScores, onClose }) {
   const timed = useContext(TimedCtx)
   const t = today()
   const from = shiftDay(t, -6)
-  const mine = allScores.filter((s) => s.player_id === player.id && s.day >= from && s.day <= t)
+  const own = allScores.filter((s) => s.player_id === player.id)
+  const mine = own.filter((s) => s.day >= from && s.day <= t)
+  // Prosjek igrača u igrici kroz sve dane, za poređenje sa zadnjih 7.
+  const ever = (gameId) =>
+    avg(own.filter((s) => s.game_id === gameId).map((s) => Number(s.score)))
   const rows = games
     .map((g) => {
       const list = mine.filter((s) => s.game_id === g.id)
@@ -732,7 +775,7 @@ function WeekAverage({ player, games, allScores, profile, onClose }) {
               {rows.map(({ g, n, score, max }) => {
                 const isTime = timed.has(g.id)
                 const unit = (v) => (isTime ? fmtTime(v) : fmt(v))
-                const all = profile?.games[g.id]
+                const all = ever(g.id)
                 return (
                   <tr key={g.id}>
                     <td>
@@ -743,7 +786,7 @@ function WeekAverage({ player, games, allScores, profile, onClose }) {
                       {!isTime && <span className="muted">/{fmt(max)}</span>}
                     </td>
                     <td className="num">{n}/7</td>
-                    <td className="num">{all ? unit(all.avgScore) : '–'}</td>
+                    <td className="num">{all === null ? '–' : unit(all)}</td>
                   </tr>
                 )
               })}
@@ -801,7 +844,6 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
   const stats = useMemo(() => strengths(allScores || [], timed), [allScores, timed])
   const [avatarError, setAvatarError] = useState('')
   const [picking, setPicking] = useState(false) // otvoren izbor avatara na svom profilu
-  const [popup, setPopup] = useState(null) // { kind: 'day' | 'week', playerId }
 
   const pickAvatar = async (avatar) => {
     setAvatarError('')
@@ -825,27 +867,8 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
       (stats.byPlayer.get(b.id)?.overall ?? -1) - (stats.byPlayer.get(a.id)?.overall ?? -1),
   )
 
-  const popupPlayer = popup && players.find((p) => p.id === popup.playerId)
-
   return (
     <>
-      {popupPlayer && popup.kind === 'day' && (
-        <DayCompare
-          player={popupPlayer}
-          games={games}
-          allScores={allScores}
-          onClose={() => setPopup(null)}
-        />
-      )}
-      {popupPlayer && popup.kind === 'week' && (
-        <WeekAverage
-          player={popupPlayer}
-          games={games}
-          allScores={allScores}
-          profile={stats.byPlayer.get(popupPlayer.id)}
-          onClose={() => setPopup(null)}
-        />
-      )}
       <div className="cards">
         {sorted.map((p, i) => {
           const profile = stats.byPlayer.get(p.id)
@@ -899,16 +922,6 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
                     ))}
                   </div>
                   {avatarError && <p className="error">{avatarError}</p>}
-                </div>
-              )}
-              {profile && (
-                <div className="row card-actions">
-                  <button type="button" onClick={() => setPopup({ kind: 'day', playerId: p.id })}>
-                    Danas i juče
-                  </button>
-                  <button type="button" onClick={() => setPopup({ kind: 'week', playerId: p.id })}>
-                    Zadnjih 7 dana
-                  </button>
                 </div>
               )}
               {!profile && <p className="muted">Još nema rezultata.</p>}

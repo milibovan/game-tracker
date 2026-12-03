@@ -879,14 +879,13 @@ button.cell.on {
   border-radius: 2px;
 }
 
-.card-actions {
-  margin-top: 12px;
+/* Red ispod tabele na glavnoj stranici: izbor igrača i dva popupa sa statistikom. */
+.stats {
+  margin-top: 14px;
 }
 
-.card-actions button {
-  min-height: 34px;
-  padding-block: 4px;
-  font-size: 13px;
+.stats select {
+  flex: 0 1 190px;
 }
 
 /* ---------- Popup ---------- */
