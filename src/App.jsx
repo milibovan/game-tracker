@@ -17,7 +17,11 @@ const ERRORS = {
   bad_pin: 'Pogrešan PIN.',
   locked: 'Previše pogrešnih pokušaja. Probaj ponovo za 5 minuta.',
   unknown_player: 'Igrač ne postoji.',
+  nothing: 'Nema prethodne vrijednosti za vraćanje.',
 }
+
+const NO_HISTORY =
+  'Poništavanje još nije uključeno u bazi: pokreni supabase/history.sql u Supabase SQL Editoru.'
 
 const toISO = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -35,6 +39,24 @@ const prettyDay = (iso) => {
     year: 'numeric',
   })
 }
+
+// "3. 12."
+const shortDay = (iso) => {
+  const [, m, d] = iso.split('-').map(Number)
+  return `${d}. ${m}.`
+}
+// " (juče)" i slično, za dane tik uz današnji.
+const dayNote = (iso) => {
+  const t = today()
+  return iso === shiftDay(t, -1) ? ' (juče)' : iso === shiftDay(t, 1) ? ' (sutra)' : ''
+}
+const prettyTime = (ts) =>
+  new Date(ts).toLocaleString('sr-Latn', {
+    day: 'numeric',
+    month: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
 function loadSession() {
   try {
@@ -77,6 +99,10 @@ function Tracker() {
   const [page, setPage] = useState('board') // 'board' ili 'profiles'
   const [allScores, setAllScores] = useState(null) // svi rezultati, za profile i rekorde
   const [focus, setFocus] = useState(null) // igrač istaknut na profilima
+  const [canUndo, setCanUndo] = useState(false) // postoji li u bazi istorija izmjena
+  const [lastChange, setLastChange] = useState(null) // posljednja izmjena izabranog rezultata
+  const [notice, setNotice] = useState(null) // { text, undo } poslije brisanja
+  const [confirm, setConfirm] = useState(null) // { run } čeka potvrdu za dan koji nije današnji
   const dayRef = useRef(day)
   dayRef.current = day
 
@@ -86,7 +112,7 @@ function Tracker() {
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase
         .from('scores')
-        .select('player_id,game_id,score,max_score')
+        .select('player_id,game_id,day,score,max_score')
         .order('day')
         .order('player_id')
         .order('game_id')
@@ -127,6 +153,15 @@ function Tracker() {
     else if (wanted === dayRef.current) setScores(data)
   }, [])
 
+  // Istorija postoji tek kad se pokrene supabase/history.sql; do tada se poništavanje ne nudi.
+  useEffect(() => {
+    supabase
+      .from('scores_history')
+      .select('id')
+      .limit(1)
+      .then(({ error }) => setCanUndo(!error))
+  }, [])
+
   useEffect(() => {
     loadPlayers()
     loadGames()
@@ -154,8 +189,30 @@ function Tracker() {
     setScores([])
     setSelected(null)
     setDraft(null)
+    setNotice(null)
     loadScores()
   }, [day, loadScores])
+
+  // Posljednja izmjena sopstvenog izabranog rezultata, da se može vratiti prethodna vrijednost.
+  useEffect(() => {
+    setLastChange(null)
+    if (!canUndo || !selected || selected.playerId !== session?.id) return
+    let live = true
+    supabase
+      .from('scores_history')
+      .select('op,score,max_score,changed_at')
+      .eq('player_id', selected.playerId)
+      .eq('game_id', selected.gameId)
+      .eq('day', day)
+      .order('id', { ascending: false })
+      .limit(1)
+      .then(({ data }) => {
+        if (live) setLastChange(data?.[0] || null)
+      })
+    return () => {
+      live = false
+    }
+  }, [canUndo, selected, day, scores, session?.id])
 
   const saveSession = (s) => {
     setSession(s)
@@ -206,14 +263,48 @@ function Tracker() {
     return best ? (perf(entry, timed) / best) * 100 : 100
   }
 
-  const removeScore = async (entry) => {
-    const err = await callRpc('delete_score', { p_game: entry.game_id, p_day: entry.day })
-    if (err) setLoadError(err)
-    else {
+  // Izmjena rezultata za dan koji nije današnji traži potvrdu.
+  const guard = (run) => (day === today() ? run() : setConfirm({ run }))
+
+  // Poništava posljednju izmjenu za svaki par { game_id, day }. Vraća tekst greške ili null.
+  const undo = async (items) => {
+    let failed = null
+    for (const it of items) {
+      const err = await callRpc('undo_score', { p_game: it.game_id, p_day: it.day })
+      if (err) failed = /undo_score|schema cache/i.test(err) ? NO_HISTORY : err
+    }
+    loadScores()
+    loadAllScores()
+    return failed
+  }
+
+  const removeScore = (entry) =>
+    guard(async () => {
+      const err = await callRpc('delete_score', { p_game: entry.game_id, p_day: entry.day })
+      if (err) return setLoadError(err)
       setSelected(null)
+      setNotice({
+        text: `Obrisano: ${gameById.get(entry.game_id)?.name ?? ''} ${showScore(
+          entry.score,
+          entry.max_score,
+          timed.has(entry.game_id),
+        )}`,
+        undo: [{ game_id: entry.game_id, day: entry.day }],
+      })
       loadScores()
       loadAllScores()
-    }
+    })
+
+  const restorePrevious = (entry) =>
+    guard(async () => {
+      const err = await undo([{ game_id: entry.game_id, day: entry.day }])
+      if (err) setLoadError(err)
+    })
+
+  const undoNotice = async () => {
+    const err = await undo(notice.undo)
+    if (err) setLoadError(err)
+    setNotice(err ? null : { text: 'Poništeno.' })
   }
 
   return (
@@ -352,16 +443,76 @@ function Tracker() {
             <p className="muted">Ručni unos, bez share teksta.</p>
           )}
           {session?.id === selectedEntry.player_id ? (
-            <div className="row">
-              <button onClick={() => setDraft({ ...selectedEntry })}>Izmijeni</button>
-              <button className="danger" onClick={() => removeScore(selectedEntry)}>
-                Obriši
-              </button>
-            </div>
+            <>
+              {lastChange && lastChange.op !== 'insert' && (
+                <p className="muted">
+                  Prethodna vrijednost:{' '}
+                  <strong>
+                    {showScore(
+                      lastChange.score,
+                      lastChange.max_score,
+                      timed.has(selectedEntry.game_id),
+                    )}
+                  </strong>{' '}
+                  ({lastChange.op === 'delete' ? 'obrisana' : 'zamijenjena'}{' '}
+                  {prettyTime(lastChange.changed_at)})
+                </p>
+              )}
+              <div className="row">
+                <button onClick={() => setDraft({ ...selectedEntry })}>Izmijeni</button>
+                {lastChange && lastChange.op !== 'insert' && (
+                  <button onClick={() => restorePrevious(selectedEntry)}>
+                    Vrati prethodnu vrijednost
+                  </button>
+                )}
+                <button className="danger" onClick={() => removeScore(selectedEntry)}>
+                  Obriši
+                </button>
+              </div>
+            </>
           ) : (
             <p className="muted">🔒 Tuđi rezultat, samo za čitanje.</p>
           )}
         </section>
+      )}
+
+      {notice && (
+        <p className="ok" role="status">
+          {notice.text}{' '}
+          {notice.undo && canUndo && (
+            <>
+              <button className="link" onClick={undoNotice}>
+                Poništi
+              </button>{' '}
+            </>
+          )}
+          <button className="link" onClick={() => setNotice(null)}>
+            zatvori
+          </button>
+        </p>
+      )}
+
+      {confirm && (
+        <Modal title="Ovo nije današnji dan" onClose={() => setConfirm(null)}>
+          <p>
+            Mijenjaš rezultat za <strong>{prettyDay(day)}</strong>
+            {dayNote(day)}. Danas je {prettyDay(today())}.
+          </p>
+          <p>Da li sigurno želiš da mijenjaš rezultat za dan koji nije današnji?</p>
+          <div className="row">
+            <button onClick={() => setConfirm(null)}>Odustani</button>
+            <button
+              className="primary"
+              onClick={() => {
+                const { run } = confirm
+                setConfirm(null)
+                run()
+              }}
+            >
+              Da, izmijeni
+            </button>
+          </div>
+        </Modal>
       )}
 
       {session ? (
@@ -371,6 +522,8 @@ function Tracker() {
           draft={draft}
           defaultGame={activeView === 'all' ? '' : activeView}
           callRpc={callRpc}
+          guard={guard}
+          onUndo={canUndo ? undo : null}
           onSaved={() => {
             setDraft(null)
             loadScores()
@@ -405,6 +558,200 @@ function Tracker() {
     </main>
     </TimedCtx.Provider>
     </PlayersCtx.Provider>
+  )
+}
+
+// Popup preko stranice. Zatvara se na Esc, klikom van njega ili na "zatvori".
+function Modal({ title, onClose, children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!ref.current.open) ref.current.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className="modal"
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      <div className="modal-in">
+        <div className="row between modal-head">
+          <h2>{title}</h2>
+          <button type="button" className="link" onClick={onClose}>
+            zatvori
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+// Razlika dva rezultata: ▲ je bolje, ▼ lošije (kod vremena je manje bolje).
+function Delta({ diff, timed, unit = '' }) {
+  if (Math.abs(diff) < 1e-9) return <span className="muted">isto</span>
+  const better = timed ? diff < 0 : diff > 0
+  const text = timed
+    ? `${fmtTime(Math.abs(diff))} ${better ? 'brže' : 'sporije'}`
+    : `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))}${unit}`
+  return (
+    <span className={better ? 'up' : 'down'}>
+      <span aria-hidden="true">{better ? '▲' : '▼'}</span> {text}
+      <span className="sr"> ({better ? 'bolje' : 'lošije'})</span>
+    </span>
+  )
+}
+
+const avg = (list) => (list.length ? list.reduce((t, v) => t + v, 0) / list.length : null)
+
+// Popup: današnji rezultati igrača u odnosu na jučerašnje.
+function DayCompare({ player, games, allScores, onClose }) {
+  const timed = useContext(TimedCtx)
+  const t = today()
+  const y = shiftDay(t, -1)
+  const mine = allScores.filter((s) => s.player_id === player.id && (s.day === t || s.day === y))
+  const at = (d, gameId) => mine.find((s) => s.day === d && s.game_id === gameId)
+  const rows = games
+    .map((g) => ({ g, was: at(y, g.id), now: at(t, g.id) }))
+    .filter((r) => r.was || r.now)
+  const show = (s) => (s ? showScore(s.score, s.max_score, timed.has(s.game_id)) : '–')
+  const dayPct = (d) => avg(mine.filter((s) => s.day === d && !timed.has(s.game_id)).map(pct))
+  const wasPct = dayPct(y)
+  const nowPct = dayPct(t)
+
+  return (
+    <Modal title={`${player.name}: danas i juče`} onClose={onClose}>
+      {!rows.length ? (
+        <p className="muted">Nema rezultata ni za danas ni za juče.</p>
+      ) : (
+        <div className="scroll">
+          <table className="cmp">
+            <thead>
+              <tr>
+                <th>Igrica</th>
+                <th className="num">Juče ({shortDay(y)})</th>
+                <th className="num">Danas ({shortDay(t)})</th>
+                <th className="num">Razlika</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ g, was, now }) => {
+                const isTime = timed.has(g.id)
+                // Isti maksimum: razlika u poenima; različit: u procentnim poenima.
+                const sameMax = was && now && Number(was.max_score) === Number(now.max_score)
+                return (
+                  <tr key={g.id}>
+                    <td>
+                      <GameLabel name={g.name} />
+                    </td>
+                    <td className="num">{show(was)}</td>
+                    <td className="num">{show(now)}</td>
+                    <td className="num">
+                      {!was || !now ? (
+                        <span className="muted">–</span>
+                      ) : isTime || sameMax ? (
+                        <Delta diff={Number(now.score) - Number(was.score)} timed={isTime} />
+                      ) : (
+                        <Delta diff={pct(now) - pct(was)} unit="%" />
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            {(wasPct !== null || nowPct !== null) && (
+              <tfoot>
+                <tr>
+                  <td>Prosjek</td>
+                  <td className="num">{wasPct === null ? '–' : `${fmt(wasPct)}%`}</td>
+                  <td className="num">{nowPct === null ? '–' : `${fmt(nowPct)}%`}</td>
+                  <td className="num">
+                    {wasPct === null || nowPct === null ? (
+                      <span className="muted">–</span>
+                    ) : (
+                      <Delta diff={nowPct - wasPct} unit="%" />
+                    )}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      )}
+      <p className="muted note">
+        Prosjek je prosječan procenat odigranih igrica tog dana, bez igrica na vrijeme.
+      </p>
+    </Modal>
+  )
+}
+
+// Popup: prosjek igrača po igricama u zadnjih 7 dana (računajući današnji).
+function WeekAverage({ player, games, allScores, profile, onClose }) {
+  const timed = useContext(TimedCtx)
+  const t = today()
+  const from = shiftDay(t, -6)
+  const mine = allScores.filter((s) => s.player_id === player.id && s.day >= from && s.day <= t)
+  const rows = games
+    .map((g) => {
+      const list = mine.filter((s) => s.game_id === g.id)
+      return {
+        g,
+        n: list.length,
+        score: avg(list.map((s) => Number(s.score))),
+        max: avg(list.map((s) => Number(s.max_score))),
+      }
+    })
+    .filter((r) => r.n)
+  const weekPct = avg(mine.filter((s) => !timed.has(s.game_id)).map(pct))
+
+  return (
+    <Modal title={`${player.name}: zadnjih 7 dana`} onClose={onClose}>
+      <p className="muted note">
+        Od {shortDay(from)} do {shortDay(t)}
+        {weekPct !== null && (
+          <>
+            {' '}
+            · prosječan procenat <strong>{fmt(weekPct)}%</strong>
+          </>
+        )}
+      </p>
+      {!rows.length ? (
+        <p className="muted">Nema rezultata u zadnjih 7 dana.</p>
+      ) : (
+        <div className="scroll">
+          <table className="cmp">
+            <thead>
+              <tr>
+                <th>Igrica</th>
+                <th className="num">Prosjek 7 dana</th>
+                <th className="num">Odigrano</th>
+                <th className="num">Prosjek ikada</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ g, n, score, max }) => {
+                const isTime = timed.has(g.id)
+                const unit = (v) => (isTime ? fmtTime(v) : fmt(v))
+                const all = profile?.games[g.id]
+                return (
+                  <tr key={g.id}>
+                    <td>
+                      <GameLabel name={g.name} />
+                    </td>
+                    <td className="num">
+                      <strong>{unit(score)}</strong>
+                      {!isTime && <span className="muted">/{fmt(max)}</span>}
+                    </td>
+                    <td className="num">{n}/7</td>
+                    <td className="num">{all ? unit(all.avgScore) : '–'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -454,6 +801,7 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
   const stats = useMemo(() => strengths(allScores || [], timed), [allScores, timed])
   const [avatarError, setAvatarError] = useState('')
   const [picking, setPicking] = useState(false) // otvoren izbor avatara na svom profilu
+  const [popup, setPopup] = useState(null) // { kind: 'day' | 'week', playerId }
 
   const pickAvatar = async (avatar) => {
     setAvatarError('')
@@ -477,8 +825,27 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
       (stats.byPlayer.get(b.id)?.overall ?? -1) - (stats.byPlayer.get(a.id)?.overall ?? -1),
   )
 
+  const popupPlayer = popup && players.find((p) => p.id === popup.playerId)
+
   return (
     <>
+      {popupPlayer && popup.kind === 'day' && (
+        <DayCompare
+          player={popupPlayer}
+          games={games}
+          allScores={allScores}
+          onClose={() => setPopup(null)}
+        />
+      )}
+      {popupPlayer && popup.kind === 'week' && (
+        <WeekAverage
+          player={popupPlayer}
+          games={games}
+          allScores={allScores}
+          profile={stats.byPlayer.get(popupPlayer.id)}
+          onClose={() => setPopup(null)}
+        />
+      )}
       <div className="cards">
         {sorted.map((p, i) => {
           const profile = stats.byPlayer.get(p.id)
@@ -532,6 +899,16 @@ function Profiles({ players, games, allScores, me, focus, callRpc, onChanged }) 
                     ))}
                   </div>
                   {avatarError && <p className="error">{avatarError}</p>}
+                </div>
+              )}
+              {profile && (
+                <div className="row card-actions">
+                  <button type="button" onClick={() => setPopup({ kind: 'day', playerId: p.id })}>
+                    Danas i juče
+                  </button>
+                  <button type="button" onClick={() => setPopup({ kind: 'week', playerId: p.id })}>
+                    Zadnjih 7 dana
+                  </button>
                 </div>
               )}
               {!profile && <p className="muted">Još nema rezultata.</p>}
@@ -780,7 +1157,7 @@ function Login({ players, onLogin, onRegistered }) {
   )
 }
 
-function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdded }) {
+function EntryForm({ games, day, draft, defaultGame, callRpc, guard, onUndo, onSaved, onGameAdded }) {
   const [gameId, setGameId] = useState(defaultGame)
   const [scoreText, setScoreText] = useState('')
   const [raw, setRaw] = useState('')
@@ -830,7 +1207,7 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
     setMessage(null)
     const errors = []
     let known = games
-    let saved = 0
+    const done = [] // sačuvani rezultati, za "Poništi"
     try {
       // Prvo se prave igrice koje još ne postoje, pa se lista učita ponovo.
       const missing = batchReady.filter((it) => !it.game)
@@ -854,24 +1231,29 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
           p_raw: it.raw,
         })
         if (err) errors.push(`${it.title}: ${err}`)
-        else saved += 1
+        else done.push({ game_id: target.id, day })
       }
     } finally {
       setBusy(false)
     }
+    const saved = done.length
     if (saved) onSaved()
     if (errors.length) {
-      return setMessage({ ok: false, text: `Sačuvano ${saved}. Greške: ${errors.join('; ')}` })
+      return setMessage({
+        ok: false,
+        text: `Sačuvano ${saved}. Greške: ${errors.join('; ')}`,
+        undo: saved ? done : null,
+      })
     }
-    setMessage({ ok: true, text: `Sačuvano rezultata: ${saved}` })
+    setMessage({ ok: true, text: `Sačuvano rezultata: ${saved} (${prettyDay(day)})`, undo: done })
     setRaw('')
     setSkipped([])
     setScoreText('')
   }
 
-  const submit = async (e) => {
+  const submit = (e) => {
     e.preventDefault()
-    if (batch) return saveBatch()
+    if (batch) return guard(saveBatch)
     if (!game) return setMessage({ ok: false, text: 'Izaberi igricu.' })
     if (!parsed) {
       return setMessage({
@@ -881,6 +1263,10 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
           : 'Upiši rezultat u formatu ostvareno/maksimum, npr. 300/500.',
       })
     }
+    guard(saveOne)
+  }
+
+  const saveOne = async () => {
     setBusy(true)
     const err = await callRpc('save_score', {
       p_game: game.id,
@@ -891,10 +1277,21 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
     })
     setBusy(false)
     if (err) return setMessage({ ok: false, text: err })
-    setMessage({ ok: true, text: `Sačuvano: ${game.name} ${showScore(parsed.score, parsed.max, timedGame)}` })
+    setMessage({
+      ok: true,
+      text: `Sačuvano: ${game.name} ${showScore(parsed.score, parsed.max, timedGame)} (${prettyDay(day)})`,
+      undo: [{ game_id: game.id, day }],
+    })
     setScoreText('')
     setRaw('')
     onSaved()
+  }
+
+  const undoSaved = async () => {
+    setBusy(true)
+    const err = await onUndo(message.undo)
+    setBusy(false)
+    setMessage(err ? { ok: false, text: err } : { ok: true, text: 'Poništeno.' })
   }
 
   const addGame = async (e) => {
@@ -920,7 +1317,10 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
 
   return (
     <section className="panel">
-      <h2>Unos rezultata za {day}</h2>
+      <h2>
+        Unos rezultata za {prettyDay(day)}
+        {day !== today() && <em className="tag">nije danas</em>}
+      </h2>
       <form onSubmit={submit}>
         <textarea
           rows={4}
@@ -991,7 +1391,16 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, onSaved, onGameAdd
           </div>
         )}
       </form>
-      {message && <p className={message.ok ? 'ok' : 'error'}>{message.text}</p>}
+      {message && (
+        <p className={message.ok ? 'ok' : 'error'}>
+          {message.text}{' '}
+          {message.undo && onUndo && (
+            <button type="button" className="link" disabled={busy} onClick={undoSaved}>
+              Poništi
+            </button>
+          )}
+        </p>
+      )}
 
       <details>
         <summary>Dodaj novu igricu</summary>

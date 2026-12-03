@@ -221,7 +221,7 @@ returns text
 language plpgsql
 security definer
 set search_path = public, extensions
-as $
+as $$
 declare
   status text;
 begin
@@ -232,7 +232,7 @@ begin
   update public.players set avatar = nullif(trim(p_avatar), '') where id = p_player;
   return 'ok';
 end;
-$;
+$$;
 
 revoke execute on function public.set_avatar(uuid, text, text) from public;
 grant execute on function public.set_avatar(uuid, text, text) to anon, authenticated;
