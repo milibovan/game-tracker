@@ -103,8 +103,6 @@ function Tracker() {
   const [lastChange, setLastChange] = useState(null) // posljednja izmjena izabranog rezultata
   const [notice, setNotice] = useState(null) // { text, undo } poslije brisanja
   const [confirm, setConfirm] = useState(null) // { run } čeka potvrdu za dan koji nije današnji
-  const [statsPick, setStatsPick] = useState('') // igrač izabran za popupe sa statistikom
-  const [popup, setPopup] = useState(null) // 'day' | 'week'
   const dayRef = useRef(day)
   dayRef.current = day
 
@@ -240,8 +238,6 @@ function Tracker() {
   const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players])
   const playerName = (id) => playerMap.get(id)?.name || '?'
   const gameById = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
-  // Popupi sa statistikom: izabrani igrač, inače prijavljeni, inače prvi na listi.
-  const statsPlayer = playerMap.get(statsPick) || playerMap.get(session?.id) || players[0] || null
 
   const playedGames = games.filter((g) => scores.some((s) => s.game_id === g.id))
   const activeView = view === 'all' || gameById.has(view) ? view : 'all'
@@ -423,39 +419,8 @@ function Tracker() {
         />
       )}
 
-      {statsPlayer && allScores && (
-        <section className="row stats">
-          <span className="muted">Statistika igrača</span>
-          <select
-            aria-label="Igrač"
-            value={statsPlayer.id}
-            onChange={(e) => setStatsPick(e.target.value)}
-          >
-            {players.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <button onClick={() => setPopup('day')}>Danas i juče</button>
-          <button onClick={() => setPopup('week')}>Zadnjih 7 dana</button>
-        </section>
-      )}
-      {statsPlayer && popup === 'day' && (
-        <DayCompare
-          player={statsPlayer}
-          games={games}
-          allScores={allScores}
-          onClose={() => setPopup(null)}
-        />
-      )}
-      {statsPlayer && popup === 'week' && (
-        <WeekAverage
-          player={statsPlayer}
-          games={games}
-          allScores={allScores}
-          onClose={() => setPopup(null)}
-        />
+      {session && allScores && (
+        <MyStats playerId={session.id} games={games} allScores={allScores} />
       )}
 
       {selectedEntry && (
@@ -643,72 +608,105 @@ function Delta({ diff, timed, unit = '' }) {
 
 const avg = (list) => (list.length ? list.reduce((t, v) => t + v, 0) / list.length : null)
 
-// Popup: današnji rezultati igrača u odnosu na jučerašnje.
-function DayCompare({ player, games, allScores, onClose }) {
+// Današnji rezultati prijavljenog igrača u odnosu na jučerašnje ili na njegov prosjek
+// zadnjih 7 dana (sedam dana prije današnjeg, da današnji rezultat ne ulazi u prosjek).
+function MyStats({ playerId, games, allScores }) {
   const timed = useContext(TimedCtx)
+  const [tab, setTab] = useState('day') // 'day' = juče, 'week' = 7 dana
+  const week = tab === 'week'
   const t = today()
-  const y = shiftDay(t, -1)
-  const mine = allScores.filter((s) => s.player_id === player.id && (s.day === t || s.day === y))
-  const at = (d, gameId) => mine.find((s) => s.day === d && s.game_id === gameId)
+  const to = shiftDay(t, -1)
+  const from = shiftDay(t, week ? -7 : -1)
+  const own = allScores.filter((s) => s.player_id === playerId)
+  const base = own.filter((s) => s.day >= from && s.day <= to)
+  const current = own.filter((s) => s.day === t)
   const rows = games
-    .map((g) => ({ g, was: at(y, g.id), now: at(t, g.id) }))
-    .filter((r) => r.was || r.now)
-  const show = (s) => (s ? showScore(s.score, s.max_score, timed.has(s.game_id)) : '–')
-  const dayPct = (d) => avg(mine.filter((s) => s.day === d && !timed.has(s.game_id)).map(pct))
-  const wasPct = dayPct(y)
-  const nowPct = dayPct(t)
+    .map((g) => {
+      const list = base.filter((s) => s.game_id === g.id)
+      return {
+        g,
+        now: current.find((s) => s.game_id === g.id),
+        n: list.length,
+        score: avg(list.map((s) => Number(s.score))),
+        max: avg(list.map((s) => Number(s.max_score))),
+        pct: avg(list.map(pct)),
+      }
+    })
+    .filter((r) => r.n || r.now)
+  const pctOf = (list) => avg(list.filter((s) => !timed.has(s.game_id)).map(pct))
+  const basePct = pctOf(base)
+  const nowPct = pctOf(current)
 
   return (
-    <Modal title={`${player.name}: danas i juče`} onClose={onClose}>
+    <section className="panel">
+      <div className="row between">
+        <h2>Moji rezultati danas</h2>
+        <nav className="tabs" aria-label="Poređenje sa">
+          <button className={week ? '' : 'on'} aria-pressed={!week} onClick={() => setTab('day')}>
+            Juče
+          </button>
+          <button className={week ? 'on' : ''} aria-pressed={week} onClick={() => setTab('week')}>
+            7 dana
+          </button>
+        </nav>
+      </div>
       {!rows.length ? (
-        <p className="muted">Nema rezultata ni za danas ni za juče.</p>
+        <p className="muted">
+          {week ? 'Nema rezultata ni za danas ni za zadnjih 7 dana.' : 'Nema rezultata ni za danas ni za juče.'}
+        </p>
       ) : (
         <div className="scroll">
           <table className="cmp">
             <thead>
               <tr>
                 <th>Igrica</th>
-                <th className="num">Juče ({shortDay(y)})</th>
+                <th className="num">{week ? 'Prosjek 7 dana' : `Juče (${shortDay(to)})`}</th>
                 <th className="num">Danas ({shortDay(t)})</th>
                 <th className="num">Razlika</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ g, was, now }) => {
-                const isTime = timed.has(g.id)
+              {rows.map((r) => {
+                const isTime = timed.has(r.g.id)
+                const now = r.now
                 // Isti maksimum: razlika u poenima; različit: u procentnim poenima.
-                const sameMax = was && now && Number(was.max_score) === Number(now.max_score)
+                const sameMax = now && r.n && Math.abs(Number(now.max_score) - r.max) < 1e-9
                 return (
-                  <tr key={g.id}>
+                  <tr key={r.g.id}>
                     <td>
-                      <GameLabel name={g.name} />
+                      <GameLabel name={r.g.name} />
                     </td>
-                    <td className="num">{show(was)}</td>
-                    <td className="num">{show(now)}</td>
                     <td className="num">
-                      {!was || !now ? (
+                      {r.n ? showScore(r.score, r.max, isTime) : '–'}
+                      {week && r.n > 0 && <span className="muted"> ({r.n}×)</span>}
+                    </td>
+                    <td className="num">
+                      {now ? showScore(now.score, now.max_score, isTime) : '–'}
+                    </td>
+                    <td className="num">
+                      {!now || !r.n ? (
                         <span className="muted">–</span>
                       ) : isTime || sameMax ? (
-                        <Delta diff={Number(now.score) - Number(was.score)} timed={isTime} />
+                        <Delta diff={Number(now.score) - r.score} timed={isTime} />
                       ) : (
-                        <Delta diff={pct(now) - pct(was)} unit="%" />
+                        <Delta diff={pct(now) - r.pct} unit="%" />
                       )}
                     </td>
                   </tr>
                 )
               })}
             </tbody>
-            {(wasPct !== null || nowPct !== null) && (
+            {(basePct !== null || nowPct !== null) && (
               <tfoot>
                 <tr>
                   <td>Prosjek</td>
-                  <td className="num">{wasPct === null ? '–' : `${fmt(wasPct)}%`}</td>
+                  <td className="num">{basePct === null ? '–' : `${fmt(basePct)}%`}</td>
                   <td className="num">{nowPct === null ? '–' : `${fmt(nowPct)}%`}</td>
                   <td className="num">
-                    {wasPct === null || nowPct === null ? (
+                    {basePct === null || nowPct === null ? (
                       <span className="muted">–</span>
                     ) : (
-                      <Delta diff={nowPct - wasPct} unit="%" />
+                      <Delta diff={nowPct - basePct} unit="%" />
                     )}
                   </td>
                 </tr>
@@ -718,83 +716,11 @@ function DayCompare({ player, games, allScores, onClose }) {
         </div>
       )}
       <p className="muted note">
-        Prosjek je prosječan procenat odigranih igrica tog dana, bez igrica na vrijeme.
+        {week &&
+          `Prosjek tvojih rezultata od ${shortDay(from)} do ${shortDay(to)}; u zagradi je koliko puta si igrao. `}
+        Red „Prosjek" je prosječan procenat odigranih igrica, bez igrica na vrijeme.
       </p>
-    </Modal>
-  )
-}
-
-// Popup: prosjek igrača po igricama u zadnjih 7 dana (računajući današnji).
-function WeekAverage({ player, games, allScores, onClose }) {
-  const timed = useContext(TimedCtx)
-  const t = today()
-  const from = shiftDay(t, -6)
-  const own = allScores.filter((s) => s.player_id === player.id)
-  const mine = own.filter((s) => s.day >= from && s.day <= t)
-  // Prosjek igrača u igrici kroz sve dane, za poređenje sa zadnjih 7.
-  const ever = (gameId) =>
-    avg(own.filter((s) => s.game_id === gameId).map((s) => Number(s.score)))
-  const rows = games
-    .map((g) => {
-      const list = mine.filter((s) => s.game_id === g.id)
-      return {
-        g,
-        n: list.length,
-        score: avg(list.map((s) => Number(s.score))),
-        max: avg(list.map((s) => Number(s.max_score))),
-      }
-    })
-    .filter((r) => r.n)
-  const weekPct = avg(mine.filter((s) => !timed.has(s.game_id)).map(pct))
-
-  return (
-    <Modal title={`${player.name}: zadnjih 7 dana`} onClose={onClose}>
-      <p className="muted note">
-        Od {shortDay(from)} do {shortDay(t)}
-        {weekPct !== null && (
-          <>
-            {' '}
-            · prosječan procenat <strong>{fmt(weekPct)}%</strong>
-          </>
-        )}
-      </p>
-      {!rows.length ? (
-        <p className="muted">Nema rezultata u zadnjih 7 dana.</p>
-      ) : (
-        <div className="scroll">
-          <table className="cmp">
-            <thead>
-              <tr>
-                <th>Igrica</th>
-                <th className="num">Prosjek 7 dana</th>
-                <th className="num">Odigrano</th>
-                <th className="num">Prosjek ikada</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ g, n, score, max }) => {
-                const isTime = timed.has(g.id)
-                const unit = (v) => (isTime ? fmtTime(v) : fmt(v))
-                const all = ever(g.id)
-                return (
-                  <tr key={g.id}>
-                    <td>
-                      <GameLabel name={g.name} />
-                    </td>
-                    <td className="num">
-                      <strong>{unit(score)}</strong>
-                      {!isTime && <span className="muted">/{fmt(max)}</span>}
-                    </td>
-                    <td className="num">{n}/7</td>
-                    <td className="num">{all === null ? '–' : unit(all)}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Modal>
+    </section>
   )
 }
 

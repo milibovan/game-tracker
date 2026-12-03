@@ -879,13 +879,13 @@ button.cell.on {
   border-radius: 2px;
 }
 
-/* Red ispod tabele na glavnoj stranici: izbor igrača i dva popupa sa statistikom. */
-.stats {
-  margin-top: 14px;
+/* Tabovi u zaglavlju panela (Juče / 7 dana) stoje uz naslov, bez razmaka ispod. */
+.panel .tabs {
+  margin-bottom: 0;
 }
 
-.stats select {
-  flex: 0 1 190px;
+.panel .between h2 {
+  margin-bottom: 0;
 }
 
 /* ---------- Popup ---------- */
