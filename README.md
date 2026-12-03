@@ -9,7 +9,7 @@ Dnevni leaderboard za grupu prijatelja i više igrica (Eraly, Georiddle, SizeItU
 ## Podešavanje (jednom, oko 10 minuta)
 
 1. Napravi besplatan projekat na <https://supabase.com>.
-2. U projektu otvori **SQL Editor**, zalijepi sadržaj fajla `supabase/schema.sql` i pokreni ga.
+2. U projektu otvori **SQL Editor**, zalijepi sadržaj fajla `supabase/schema.sql` i pokreni ga, pa isto uradi sa `supabase/history.sql` (istorija izmjena i poništavanje).
 3. U **Project Settings → API** kopiraj *Project URL* i *anon public* ključ.
 4. Kopiraj `.env.example` u `.env` i upiši te dvije vrijednosti.
 5. Pokreni lokalno:
@@ -39,6 +39,12 @@ Logika je u `src/lib/ranking.js`.
    `ocjena = (zbir + prosjek grupe) / (broj igrica + 1)`.
    Tako jedna jedina dobra igrica ne pobjeđuje nekoga ko je bio odličan u četiri.
    Za čist prosjek odigranih igrica postavi `PRIOR_WEIGHT = 0`.
+
+## Poništavanje pogrešnog unosa
+
+Svaka izmjena rezultata ostavlja trag u tabeli `scores_history`, pa se pogrešan unos može poništiti iz aplikacije: **Poništi** odmah poslije čuvanja ili brisanja, odnosno **Vrati prethodnu vrijednost** kad izabereš svoj rezultat. Za to u SQL Editoru jednom pokreni `supabase/history.sql`; istorija se bilježi od tog trenutka, a dok se ne pokrene aplikacija radi kao i prije, samo bez poništavanja.
+
+Izmjena ili brisanje rezultata za dan koji nije današnji uvijek traži potvrdu.
 
 ## Administracija
 

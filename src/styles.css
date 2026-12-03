@@ -879,6 +879,105 @@ button.cell.on {
   border-radius: 2px;
 }
 
+.card-actions {
+  margin-top: 12px;
+}
+
+.card-actions button {
+  min-height: 34px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+
+/* ---------- Popup ---------- */
+
+.modal {
+  width: min(600px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.modal[open] {
+  animation: fade 0.3s var(--ease) both;
+}
+
+.modal::backdrop {
+  background: rgba(6, 12, 26, 0.62);
+}
+
+.modal-in {
+  padding: 20px;
+}
+
+.modal-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.modal-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.modal p {
+  margin: 8px 0;
+}
+
+.modal .row {
+  margin-top: 14px;
+}
+
+.modal .modal-head {
+  margin-top: 0;
+}
+
+.note {
+  font-size: 13px;
+}
+
+/* Tabela poređenja u popupu: obični redovi sa linijom, brojevi desno. */
+table.cmp {
+  border-spacing: 0;
+}
+
+table.cmp th,
+table.cmp td {
+  padding: 9px 8px;
+}
+
+table.cmp tbody tr td,
+table.cmp tfoot tr td {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+table.cmp tfoot tr td {
+  border-top: 2px solid var(--line-2);
+  font-weight: 700;
+}
+
+table.cmp .num {
+  text-align: right;
+}
+
+.up {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.down {
+  color: var(--red);
+  font-weight: 700;
+}
+
 /* ---------- Ostalo ---------- */
 
 .muted {
