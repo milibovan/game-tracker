@@ -384,6 +384,26 @@ function Tracker() {
         <span className="muted daylabel">{prettyDay(day)}</span>
       </section>
 
+      {session ? (
+        <EntryForm
+          games={games}
+          day={day}
+          draft={draft}
+          defaultGame={activeView === 'all' ? '' : activeView}
+          callRpc={callRpc}
+          guard={guard}
+          onUndo={canUndo ? undo : null}
+          onSaved={() => {
+            setDraft(null)
+            loadScores()
+            loadAllScores()
+          }}
+          onGameAdded={loadGames}
+        />
+      ) : (
+        <Login players={players} onLogin={saveSession} onRegistered={loadPlayers} />
+      )}
+
       <nav className="tabs">
         <button className={activeView === 'all' ? 'on' : ''} onClick={() => setView('all')}>
           Ukupno
@@ -422,19 +442,6 @@ function Tracker() {
           onSelect={setSelected}
           onPlayer={openProfile}
         />
-      )}
-
-      {allScores && (
-        <Records
-          games={games}
-          allScores={allScores}
-          playerName={playerName}
-          onPlayer={openProfile}
-        />
-      )}
-
-      {session && allScores && (
-        <MyStats playerId={session.id} games={games} allScores={allScores} />
       )}
 
       {selectedEntry && (
@@ -533,25 +540,20 @@ function Tracker() {
         </Modal>
       )}
 
-      {session ? (
-        <EntryForm
-          games={games}
-          day={day}
-          draft={draft}
-          defaultGame={activeView === 'all' ? '' : activeView}
-          callRpc={callRpc}
-          guard={guard}
-          onUndo={canUndo ? undo : null}
-          onSaved={() => {
-            setDraft(null)
-            loadScores()
-            loadAllScores()
-          }}
-          onGameAdded={loadGames}
-        />
-      ) : (
-        <Login players={players} onLogin={saveSession} onRegistered={loadPlayers} />
-      )}
+      <div className="split">
+        {allScores && (
+          <Records
+            games={games}
+            allScores={allScores}
+            playerName={playerName}
+            onPlayer={openProfile}
+          />
+        )}
+
+        {session && allScores && (
+          <MyStats playerId={session.id} games={games} allScores={allScores} />
+        )}
+      </div>
 
       <details className="help">
         <summary>Kako se računa ukupni poredak?</summary>
@@ -1151,6 +1153,7 @@ function Login({ players, onLogin, onRegistered }) {
 }
 
 function EntryForm({ games, day, draft, defaultGame, callRpc, guard, onUndo, onSaved, onGameAdded }) {
+  const box = useRef(null)
   const [gameId, setGameId] = useState(defaultGame)
   const [scoreText, setScoreText] = useState('')
   const [raw, setRaw] = useState('')
@@ -1173,6 +1176,8 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, guard, onUndo, onS
     )
     setRaw(draft.raw_text || '')
     setMessage(null)
+    // Forma je iznad tabele, pa se pri izmjeni dovodi u vidno polje.
+    box.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [draft])
 
   const game = games.find((g) => g.id === gameId)
@@ -1309,7 +1314,7 @@ function EntryForm({ games, day, draft, defaultGame, callRpc, guard, onUndo, onS
   }
 
   return (
-    <section className="panel">
+    <section className="panel" ref={box}>
       <h2>
         Unos rezultata za {prettyDay(day)}
         {day !== today() && <em className="tag">nije danas</em>}
