@@ -70,6 +70,32 @@ export function bestByGame(scores, timed = NONE) {
   return out
 }
 
+// Rekordi svih vremena po igrici: Map(gameId -> [{ rank, playerId, entry }]), najviše
+// `limit` redova. Svaki igrač se pojavljuje jednom, sa svojim najboljim rezultatom; kad
+// je isti rezultat ostvaren više puta, računa se najraniji dan. Jednaki rezultati dijele
+// mjesto, a ispred je onaj ko ga je ostvario prije.
+export function topByGame(scores, timed = NONE, limit = 3) {
+  const agg = new Map()
+  for (const s of scores) {
+    if (!agg.has(s.game_id)) agg.set(s.game_id, new Map())
+    const perPlayer = agg.get(s.game_id)
+    const p = perf(s, timed)
+    const cur = perPlayer.get(s.player_id)
+    const tie = cur && Math.abs(p - cur.perf) <= 1e-9
+    if (!cur || (tie ? s.day < cur.entry.day : p > cur.perf)) {
+      perPlayer.set(s.player_id, { playerId: s.player_id, entry: s, perf: p })
+    }
+  }
+  const out = new Map()
+  for (const [gameId, perPlayer] of agg) {
+    const rows = [...perPlayer.values()]
+      .filter((r) => r.perf > 0)
+      .sort((a, b) => b.perf - a.perf || (a.entry.day < b.entry.day ? -1 : a.entry.day > b.entry.day ? 1 : 0))
+    if (rows.length) out.set(gameId, withRanks(rows, (r) => r.perf).slice(0, limit))
+  }
+  return out
+}
+
 // Jačina igrača po igricama, za profile. Računa se iz svih rezultata na sajtu.
 //
 // Za svaku igricu: prosjek igrača se dijeli prosjekom najboljeg igrača u toj igrici

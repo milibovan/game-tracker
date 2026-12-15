@@ -888,6 +888,109 @@ button.cell.on {
   margin-bottom: 0;
 }
 
+/* ---------- Rekordi svih vremena ---------- */
+
+.records {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
+}
+
+.rec {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+}
+
+.rec h3 {
+  display: flex;
+  margin: 0 0 6px;
+  font: 700 15px/1.3 var(--display);
+}
+
+.rec ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rec li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec .pos {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font: 800 13px/1 var(--display);
+  color: var(--muted);
+}
+
+.rec .r1 .pos {
+  background: var(--gold);
+  color: var(--on-gold);
+}
+
+.rec .r2 .pos {
+  background: var(--silver);
+  color: var(--on-gold);
+}
+
+.rec .r3 .pos {
+  background: var(--bronze);
+  color: var(--on-gold);
+}
+
+.rec button.player {
+  grid-row: span 2;
+  justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  gap: 8px;
+}
+
+.rec button.player > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rec .avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+}
+
+.rec .avatar.letter {
+  font-size: 12px;
+}
+
+.rec li strong,
+.rec li small {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rec li strong {
+  font-family: var(--display);
+}
+
+.rec li small {
+  grid-column: 3;
+  font-size: 12px;
+}
+
 /* ---------- Popup ---------- */
 
 .modal {

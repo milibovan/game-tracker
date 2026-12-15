@@ -6,7 +6,7 @@ import { AVATARS } from './lib/avatars.js'
 // Mapa id -> igrač, da Avatar svuda može da pronađe izabranu sličicu.
 const PlayersCtx = createContext(new Map())
 import { fmt, fmtTime, isTimed, maxOf, norm, parseScore, showScore, splitShare } from './lib/parse.js'
-import { bestByGame, pct, perf, rankDay, rankGame, strengths } from './lib/ranking.js'
+import { bestByGame, pct, perf, rankDay, rankGame, strengths, topByGame } from './lib/ranking.js'
 
 // Skup id-jeva vremenskih igrica (manje je bolje), za prikaz i poredak.
 const TimedCtx = createContext(new Set())
@@ -44,6 +44,11 @@ const prettyDay = (iso) => {
 const shortDay = (iso) => {
   const [, m, d] = iso.split('-').map(Number)
   return `${d}. ${m}.`
+}
+// "3. 12. 2026."
+const fullDay = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return `${d}. ${m}. ${y}.`
 }
 // " (juče)" i slično, za dane tik uz današnji.
 const dayNote = (iso) => {
@@ -419,6 +424,15 @@ function Tracker() {
         />
       )}
 
+      {allScores && (
+        <Records
+          games={games}
+          allScores={allScores}
+          playerName={playerName}
+          onPlayer={openProfile}
+        />
+      )}
+
       {session && allScores && (
         <MyStats playerId={session.id} games={games} allScores={allScores} />
       )}
@@ -719,6 +733,46 @@ function MyStats({ playerId, games, allScores }) {
         {week &&
           `Prosjek tvojih rezultata od ${shortDay(from)} do ${shortDay(to)}; u zagradi je koliko puta si igrao. `}
         Red „Prosjek" je prosječan procenat odigranih igrica, bez igrica na vrijeme.
+      </p>
+    </section>
+  )
+}
+
+// Rekordi svih vremena: za svaku igricu tri najbolja igrača po ličnom rekordu.
+// Ne zavisi od izabranog dana.
+function Records({ games, allScores, playerName, onPlayer }) {
+  const timed = useContext(TimedCtx)
+  const top = useMemo(() => topByGame(allScores, timed), [allScores, timed])
+  const shown = games.filter((g) => top.has(g.id))
+  if (!shown.length) return null
+  return (
+    <section className="panel">
+      <h2>Rekordi svih vremena</h2>
+      <div className="records">
+        {shown.map((g) => (
+          <div key={g.id} className="rec">
+            <h3>
+              <GameLabel name={g.name} />
+            </h3>
+            <ol>
+              {top.get(g.id).map((r) => (
+                <li key={r.playerId} className={`r${r.rank}`}>
+                  <span className="pos">{r.rank}</span>
+                  <button className="player" onClick={() => onPlayer(r.playerId)}>
+                    <Avatar id={r.playerId} name={playerName(r.playerId)} />
+                    <span>{playerName(r.playerId)}</span>
+                  </button>
+                  <strong>{showScore(r.entry.score, r.entry.max_score, timed.has(g.id))}</strong>
+                  <small className="muted">{fullDay(r.entry.day)}</small>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
+      </div>
+      <p className="muted note">
+        Najbolji rezultat svakog igrača u svakoj igrici, od početka. Uz rezultat je dan kada je
+        prvi put ostvaren.
       </p>
     </section>
   )
