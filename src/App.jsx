@@ -384,26 +384,6 @@ function Tracker() {
         <span className="muted daylabel">{prettyDay(day)}</span>
       </section>
 
-      {session ? (
-        <EntryForm
-          games={games}
-          day={day}
-          draft={draft}
-          defaultGame={activeView === 'all' ? '' : activeView}
-          callRpc={callRpc}
-          guard={guard}
-          onUndo={canUndo ? undo : null}
-          onSaved={() => {
-            setDraft(null)
-            loadScores()
-            loadAllScores()
-          }}
-          onGameAdded={loadGames}
-        />
-      ) : (
-        <Login players={players} onLogin={saveSession} onRegistered={loadPlayers} />
-      )}
-
       <nav className="tabs">
         <button className={activeView === 'all' ? 'on' : ''} onClick={() => setView('all')}>
           Ukupno
@@ -538,6 +518,26 @@ function Tracker() {
             </button>
           </div>
         </Modal>
+      )}
+
+      {session ? (
+        <EntryForm
+          games={games}
+          day={day}
+          draft={draft}
+          defaultGame={activeView === 'all' ? '' : activeView}
+          callRpc={callRpc}
+          guard={guard}
+          onUndo={canUndo ? undo : null}
+          onSaved={() => {
+            setDraft(null)
+            loadScores()
+            loadAllScores()
+          }}
+          onGameAdded={loadGames}
+        />
+      ) : (
+        <Login players={players} onLogin={saveSession} onRegistered={loadPlayers} />
       )}
 
       <div className="split">

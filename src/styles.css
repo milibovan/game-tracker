@@ -991,15 +991,6 @@ button.cell.on {
   font-size: 12px;
 }
 
-/* Unos stoji odmah ispod izbora dana, a tabovi igrica ispod njega. */
-.daynav + .panel {
-  margin-top: 0;
-}
-
-.panel + .tabs {
-  margin-top: 18px;
-}
-
 /* Rekordi i moji rezultati jedno pored drugog, svako na pola širine. */
 .split {
   display: grid;
